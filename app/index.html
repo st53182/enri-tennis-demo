@@ -586,7 +586,11 @@ function permRank(t,u,y,m){const a=ymd(new Date(y,m,1)),b=ymd(new Date(y,m+1,0))
   const gs=D.tpls.filter(g=>!g.deleted&&g.dur===60&&g.month&&(g===t||g.members.includes(u))&&!(g.since&&g.since[u]>b)&&!(g.until&&g.until[u]<a));
   const key=g=>g.members.includes(u)?((g.since&&g.since[u])||''):'~';
   gs.sort((p,q)=>key(p)<key(q)?-1:key(p)>key(q)?1:p.id<q.id?-1:1);return{r:gs.indexOf(t)+1,n:gs.length}}
-function monthPrice(t,u,y,m){if(!u||t.dur!==60||!t.month)return t.month;const {r}=permRank(t,u,y,m);if(r<=1)return t.month;
+/* admin overrides: D.priceOv['u|tpl'] = permanent monthly price for this player; D.priceOv['u|tpl|YYYY-MM'] = exact sum for one month */
+const ovOf=(u,tid,y,m)=>{const o=D.priceOv||{};return (y!=null&&o[`${u}|${tid}|${y}-${String(m+1).padStart(2,'0')}`])||null};
+function billNoOv(t,u,y,m){const sv=D.priceOv;D.priceOv={};try{return monthBill(t,u,y,m)}finally{D.priceOv=sv}}
+const ovPerm=(u,tid)=>(D.priceOv||{})[`${u}|${tid}`]||null;
+function monthPrice(t,u,y,m){if(u&&ovPerm(u,t.id))return ovPerm(u,t.id).amount;if(!u||t.dur!==60||!t.month)return t.month;const {r}=permRank(t,u,y,m);if(r<=1)return t.month;
   const disc=(r*PRICES.m60-TIER(r))-((r-1)*PRICES.m60-TIER(r-1));return Math.max(0,t.month-disc)}
 function mpOf(t,u){if(u===undefined)u=(S.role==='player'||S.role==='new')?uid():null;if(!u)return t.month;const st=startInst(t);const d=st&&!t.members.includes(u)?st.start:new Date();return monthPrice(t,u,d.getFullYear(),d.getMonth())}
 function tierNote(t,u){const p=mpOf(t,u);if(!t.month||p>=t.month)return '';const st=startInst(t);const d=st&&!t.members.includes(u||uid())?st.start:new Date();const {r}=permRank(t,u||uid(),d.getFullYear(),d.getMonth());
@@ -688,7 +692,7 @@ function seedData(){
   // who has paid the subscription for the current month (most did; a few have not yet)
   const abonPaid={};const ym0=`${T0.getFullYear()}-${String(T0.getMonth()+1).padStart(2,'0')}`;
   tpls.forEach(t=>t.members.forEach(u=>{if(u==='p1'||(hash(u+t.id)%5!==0&&!(u==='p5'&&t.id==='t3')))abonPaid[`${u}|${t.id}|${ym0}`]=true}));
-  return {coaches,admins,players,tpls,bookings,memberships,requests,payments,credits,freezes,debts,waitlist,messages,closures:[],kicked:{},cancelledInst:{},abonPaid,audit:seedAudit(),invSeq:1042,absences:[],attendance:{},cashGot:{}};
+  return {coaches,admins,players,tpls,bookings,memberships,requests,payments,credits,freezes,debts,waitlist,messages,closures:[],kicked:{},cancelledInst:{},abonPaid,priceOv:{},audit:seedAudit(),invSeq:1042,absences:[],attendance:{},cashGot:{}};
 }
 
 /* ---------- state ---------- */
@@ -863,7 +867,8 @@ const isClosed=ds=>D.closures.some(c=>ds>=c.from&&ds<=c.to);
 function monthBill(t,u,y,m,from){const all=monthDates(t,y,m);const dates=monthDates(t,y,m,from).filter(ds=>!isClosed(ds)&&!(t.since&&t.since[u]>ds)&&!(t.until&&t.until[u]<ds));const fz=D.freezes.filter(f=>f.tpl===t.id&&f.uid===u);
   const active=dates.filter(ds=>!fz.some(f=>ds>=f.from&&ds<=f.to));
   const sinceU=from||(t.since&&t.since[u]);const lateJoin=!!(sinceU&&all.length&&sinceU>all[0]&&sinceU<=all.at(-1)); // joined after the 1st session → single price per session (max = month price)
-  return{all,dates,active,frozen:dates.length-active.length,lateJoin,amount:(mp=>lateJoin?Math.min(mp,active.length*t.price):Math.round(mp*active.length/Math.max(1,all.length)))(monthPrice(t,u,y,m))}}
+  const mo=u&&ovOf(u,t.id,y,m);
+  return{all,dates,active,frozen:dates.length-active.length,lateJoin,manual:mo||ovPerm(u,t.id)||null,amount:mo?(active.length?mo.amount:0):(mp=>lateJoin?Math.min(mp,active.length*t.price):Math.round(mp*active.length/Math.max(1,all.length)))(monthPrice(t,u,y,m))}}
 const ymKey=(y,m)=>`${y}-${String(m+1).padStart(2,'0')}`;
 function abonPaid(u,tid,y,m){const nm=nextMonthStart();if(u==='p1'&&tid==='t5'&&y===nm.getFullYear()&&m===nm.getMonth())return S.renewPaid;return !!D.abonPaid[`${u}|${tid}|${ymKey(y,m)}`]}
 function setAbonPaid(u,tid,y,m,inv){const nm=nextMonthStart();if(u==='p1'&&tid==='t5'&&y===nm.getFullYear()&&m===nm.getMonth())S.renewPaid=true;D.abonPaid[`${u}|${tid}|${ymKey(y,m)}`]=inv||true}
@@ -1582,12 +1587,13 @@ SCREENS.aPlayers=()=>{
   let ps=D.players.filter(p=>!p.deleted).sort((a,b)=>a.name.localeCompare(b.name));
   if(f==='hidden')ps=ps.filter(p=>p.hidden!=null);
   if(f==='new')ps=ps.filter(p=>p.id===S.newUid);
-  return `<div class="content" data-scroll="ap">${lgHead('Игроки',`${D.players.filter(p=>!p.deleted).length} ${plural(D.players.filter(p=>!p.deleted).length,'игрок','игрока','игроков')}`)}
+  return `<div class="content" data-scroll="ap">${lgHead('Игроки',`${D.players.filter(p=>!p.deleted).length} ${plural(D.players.filter(p=>!p.deleted).length,'игрок','игрока','игроков')}`,`<button class="btn pri sm" data-a="sheet" data-n="newPl">${ic('plus',16)}Игрок</button>`)}
     <div class="searchbar">${ic('search',18)}<input id="pSearch" placeholder="Поиск по имени" oninput="filterPlayers(this.value)"></div>
     <div class="chips"><button class="chip ${f==='all'?'on':''}" data-a="aPF" data-v="all">Все</button><button class="chip ${f==='hidden'?'on':''}" data-a="aPF" data-v="hidden">${ic('eyeoff')}Скорректирован уровень</button>${S.newUid?`<button class="chip ${f==='new'?'on':''}" data-a="aPF" data-v="new">Новые</button>`:''}</div>
     <div class="list" id="pList">${ps.map(p=>`<button class="li" data-a="go" data-n="aPlayer" data-id="${p.id}" data-name="${esc(p.name.toLowerCase())}">${av(p.name,colorOf(p.id),'')}<div class="lt"><b>${esc(p.name)}${p.id===S.newUid?' <span class="tag ok">новый</span>':''}</b><span>${p.inactive?'<b style="color:var(--bad)">деактивирован</b> · ':''}${p.noApp?'Без приложения · ':''}Тест: ${fmtR(p.self)}${p.hidden!=null?` · скрытый: <b style="color:var(--text)">${fmtR(p.hidden)}</b>`:''}</span></div><div class="lr">${p.hidden!=null?`<span class="tag dark">${ic('eyeoff')}${fmtR(p.hidden)}</span>`:`<span class="tag lv">${fmtR(p.self)}</span>`}${ic('chevR')}</div></button>`).join('')}</div>
   </div>`;
 };
+function nplKeep(){['nName','nSur','nPhone','nMail'].forEach(id=>{const el=document.getElementById(id);if(el&&S.sheet)S.sheet[id]=el.value})}
 function filterPlayers(q){q=q.trim().toLowerCase();document.querySelectorAll('#pList .li').forEach(el=>el.style.display=el.dataset.name.includes(q)?'':'none')}
 SCREENS.aPlayer=(p)=>{
   const pl=player(p.id);if(!pl)return navbar('')+'';
@@ -1595,7 +1601,7 @@ SCREENS.aPlayer=(p)=>{
   const groups=D.tpls.filter(t=>!t.deleted&&t.members.includes(pl.id));
   const avail=instancesRange(14).filter(x=>{const r=draft.on?draft.v:pl.self;return r>=x.t.lvMin&&r<=x.t.lvMax}).length;
   return `${navbar('Игрок')}<div class="content no-tab" data-scroll="apl${p.id}">
-    <div class="card row">${av(pl.name,colorOf(pl.id),'lg')}<div><b style="font-size:19px">${esc(pl.name)}</b><div class="muted fs14">${esc(pl.phone||'+371 2••• ••••')}</div><div class="muted fs13">Personas kods: ${pl.pk?esc(pl.pk.slice(0,8))+'•••':'не указан'}</div></div></div>
+    <div class="card row">${av(pl.name,colorOf(pl.id),'lg')}<div><b style="font-size:19px">${esc(pl.name)}</b><div class="muted fs14">${esc(pl.phone||'+371 2••• ••••')}</div><div class="muted fs13">Personas kods: ${pl.pk?esc(pl.pk.slice(0,8))+'•••':'не указан'}</div>${pl.invited?`<span class="tag warn mt8">${ic('msg')}Приглашён по SMS ${dShort(pYmd(pl.invited))} · ещё не вошёл</span>`:pl.createdBy==='admin'&&pl.noApp?`<span class="tag mt8">Создан администратором · без приложения</span>`:''}</div></div>
     <div class="sec-t"><h3>Уровень</h3></div>
     <div class="card"><div class="between"><div><div class="b">Уровень игрока</div><div class="fs13 muted">${ic('eye',13)} Видит игрок · ${CATS[catOf(draft.self)].name}</div></div><div class="stepper"><button data-a="selfStep" data-d="-0.5">−</button><b>${fmtR(draft.self)}</b><button data-a="selfStep" data-d="0.5">+</button></div></div>
       ${draft.self!==pl.self?`<div class="note mt12">${ic('bell')}<div>Было NTRP ${fmtR(pl.self)}. После сохранения игрок получит уведомление о новом уровне${catOf(draft.self)!==catOf(pl.self)?` и группе «${CATS[catOf(draft.self)].name}»`:''}.</div></div>`:''}</div>
@@ -1605,7 +1611,7 @@ SCREENS.aPlayer=(p)=>{
       ${draft.on&&catOf(draft.v)!==catOf(pl.self)?`<div class="note warn mt12">${ic('eye')}<div>Игрок не увидит число, но увидит, что тренер определил его группу: <b>${CATS[catOf(draft.v)].name}</b> — без этого ему было бы непонятно, почему пропали тренировки.</div></div>`:''}
       <div class="note mt12">${ic('info')}<div>С этим уровнем игроку доступно <b>${avail}</b> ${plural(avail,'тренировка','тренировки','тренировок')} на 2 недели.</div></div></div>
     <div class="sec-t"><h3>Группы</h3></div>
-    <div class="list">${groups.length?groups.map(t=>{const fz=freezeOf(t.id,pl.id);return `<div class="li"><div class="lic">${ic(fz?'snow':'repeat',18)}</div><div class="lt"><b>${esc(t.title)}</b><span>${WD[t.weekday]} ${t.time} · €${fmtE(mpOf(t,pl.id))}/мес</span><span style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">${fz?`<span class="tag pri">Заморожено ${fzRange(fz.from,fz.to)}</span>`:`<span class="tag ${payPending(pl.id)?'warn':'ok'}">${payPending(pl.id)?'Ожидает оплаты':'Оплачено'}</span>`}</span></div>${fz?`<button class="btn ghost sm" data-a="unfreeze" data-tpl="${t.id}" data-pid="${pl.id}">Снять</button>`:`<button class="btn sec sm" data-a="freezeOpen" data-tpl="${t.id}" data-pid="${pl.id}">${ic('snow',16)}Заморозить</button>`}</div>`}).join(''):'<div class="li muted fs14">Нет постоянных групп</div>'}</div>
+    <div class="list">${groups.length?groups.map(t=>{const fz=freezeOf(t.id,pl.id);return `<div class="li"><div class="lic">${ic(fz?'snow':'repeat',18)}</div><div class="lt"><b>${esc(t.title)}</b><span>${WD[t.weekday]} ${t.time} · €${fmtE(mpOf(t,pl.id))}/мес</span><span style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">${fz?`<span class="tag pri">Заморожено ${fzRange(fz.from,fz.to)}</span>`:`<span class="tag ${payPending(pl.id)?'warn':'ok'}">${payPending(pl.id)?'Ожидает оплаты':'Оплачено'}</span>`}${ovPerm(pl.id,t.id)?`<span class="tag warn">Индивидуальная цена</span>`:''}<button class="tag" data-a="priceOvOpen" data-pid="${pl.id}" data-tpl="${t.id}">${ic('cash')}Изменить сумму</button></span></div>${fz?`<button class="btn ghost sm" data-a="unfreeze" data-tpl="${t.id}" data-pid="${pl.id}">Снять</button>`:`<button class="btn sec sm" data-a="freezeOpen" data-tpl="${t.id}" data-pid="${pl.id}">${ic('snow',16)}Заморозить</button>`}</div>`}).join(''):'<div class="li muted fs14">Нет постоянных групп</div>'}</div>
     <div class="sec-t"><h3>Оплаты</h3><button data-a="recvOpen" data-pid="${pl.id}">+ Принять</button></div>
     <div class="list">${debts(pl.id).length?debts(pl.id).map(debtRow).join(''):`<div class="li"><div class="lic" style="background:var(--ok-soft);color:var(--ok)">${ic('check',18)}</div><div class="lt"><b>Долгов нет</b><span>Все занятия и абонементы оплачены</span></div></div>`}</div>
     <div class="sec-t"><h3>Отыгрыши</h3></div>
@@ -1632,7 +1638,7 @@ SCREENS.aPay=()=>{
     <div class="card" style="padding:12px 14px"><div class="between"><div><div class="fs13 muted b">Абонементы за ${MN[mm].toLowerCase()}</div><b style="font-size:20px">${regPaid} из ${reg.length} оплатили</b></div><div style="text-align:right"><div class="fs13 muted">не оплачено</div><b style="font-size:20px;color:${regOpen.length?'#b45309':'var(--ok)'}">€${fmtE(regSum)}</b></div></div>
       <div class="bar"><i style="width:${reg.length?Math.round(regPaid/reg.length*100):0}%;background:var(--ok)"></i></div>
       <div class="fs13 muted mt8">На 1-е число все абонементы — «не оплачено». Оплата в приложении отмечается сама, наличные и карту в клубе отмечает администратор или тренер.</div></div>
-    <div class="list mt8">${reg.map(r=>{const pl=player(r.u);return `<div class="li">${av(pl.name,colorOf(pl.id),'')}<div class="lt"><b>${esc(pl.name)}${pl.noApp?' <span class="tag">без приложения</span>':''}</b><span>${esc(r.t.title)} · ${WD[r.t.weekday]} ${r.t.time} · ${esc(coach(r.t.coach).short)}</span></div>${r.frozen?`<span class="tag pri">${ic('snow')}заморожен</span>`:r.paid?`<span class="tag ok">${ic('check')}€${fmtE(r.b.amount)}</span>`:`<button class="btn sec sm" data-a="markPaidOpen" data-id="C:${r.u}|${r.t.id}|${ymKey(my,mm)}">€${fmtE(r.b.amount)} · Оплачено</button>`}</div>`}).join('')}</div>`;
+    <div class="list mt8">${reg.map(r=>{const pl=player(r.u);return `<div class="li">${av(pl.name,colorOf(pl.id),'')}<div class="lt"><b>${esc(pl.name)}${pl.noApp?' <span class="tag">без приложения</span>':''}</b><span>${esc(r.t.title)} · ${WD[r.t.weekday]} ${r.t.time} · ${esc(coach(r.t.coach).short)}</span></div>${r.frozen?`<span class="tag pri">${ic('snow')}заморожен</span>`:r.paid?`<span class="tag ok">${ic('check')}€${fmtE(r.b.amount)}</span>`:`<span style="display:flex;flex-direction:column;align-items:flex-end;gap:4px"><button class="btn sec sm" data-a="markPaidOpen" data-id="C:${r.u}|${r.t.id}|${ymKey(my,mm)}">€${fmtE(r.b.amount)} · Оплачено</button><button class="lnk fs13" style="color:var(--pri)" data-a="priceOvOpen" data-pid="${r.u}" data-tpl="${r.t.id}" data-ym="${ymKey(my,mm)}">${r.b.manual?'сумма изменена · ':''}изменить</button></span>`}</div>`}).join('')}</div>`;
   const body=seg==='abon'?regHtml:seg==='due'
     ?`<div class="list">${ds.length?ds.map(debtRow).join(''):`<div class="li"><div class="lic" style="background:var(--ok-soft);color:var(--ok)">${ic('check',18)}</div><div class="lt"><b>Все оплаты получены</b></div></div>`}</div>
       <div class="fs13 muted mt8" style="padding:0 4px">Нажмите «Оплачено», чтобы отметить оплату наличными, картой в клубе или переводом — игрок увидит оплату. Счёт в приложении формируется только при оплате через приложение.</div>`
@@ -1794,7 +1800,31 @@ function sheet(){
       <h2 style="margin:18px 0 6px;font-size:24px">${esc(s.title)}</h2><p class="muted" style="margin:0 0 18px;line-height:1.45">${s.text}</p>
       ${s.noCal?'':`<button class="btn sec" data-a="addCal">${ic('cal',18)}Добавить в календарь</button>`}${s.inv&&!isReceipt(D.payments.find(p=>p.id===s.inv))?`<button class="btn ghost mt8" data-a="openInv" data-id="${s.inv}">${ic('doc',18)}Открыть счёт</button>`:''}<button class="btn pri mt8" data-a="closeSheet">Готово</button></div></div>`;
   case 'confirm':return hd(s.title)+`<div class="sh-b"><p class="fs15" style="line-height:1.5;margin:0 4px 16px">${s.text}</p><button class="btn ${s.danger?'danger':'pri'}" data-a="${s.yes}" data-id="${s.id||''}">${s.yesLabel}</button><button class="btn ghost mt8" data-a="closeSheet">Отмена</button></div>`;
-  case 'doc':{const d=DOCS[s.d]||DOCS.rules;return hd(d.ru)+`<div class="sh-b"><div class="fs13 muted" style="padding:0 4px 8px">Оригинал на латышском — так документ опубликован на tenly.lv.</div><div class="card doc-t"><b style="font-size:16px">${esc(d.t)}</b>${d.h}</div>${s.d==='consent'&&S.role!=='new'&&me()?`<button class="btn ${(me().consent||{}).photo?'sec':'pri'} mt12" data-a="photoOk">${(me().consent||{}).photo?'Отозвать согласие на фото и видео':'Разрешить публикацию фото и видео'}</button>`:''}</div>`}
+  case 'newPl':{const lv=s.lv||'mid';const app=s.app!==false;const v=k=>esc(s[k]??'');
+      return hd('Новый игрок')+`<div class="sh-b">
+      <div class="f2 f-group"><div class="field"><label>Имя</label><input id="nName" value="${v('nName')}" placeholder="Анна" autocomplete="off"></div><div class="field"><label>Фамилия</label><input id="nSur" value="${v('nSur')}" placeholder="Берзиня" autocomplete="off"></div></div>
+      <div class="field"><label>Телефон</label><input id="nPhone" inputmode="tel" value="${s.nPhone!=null?v('nPhone'):'+371 '}" autocomplete="off"></div>
+      <div class="field"><label>E-mail (по желанию)</label><input id="nMail" inputmode="email" value="${v('nMail')}" placeholder="name@example.com" autocomplete="off"></div>
+      <div class="grp-h">Группа по уровню</div><div class="chips wrap">${Object.entries(CATS).map(([k,c])=>`<button class="chip ${lv===k?'on':''}" data-a="nplLv" data-v="${k}">${c.short} · ${fmtR(c.min)}</button>`).join('')}</div>
+      <div class="grp-h">Приложение</div><div class="chips wrap"><button class="chip ${app?'on':''}" data-a="nplApp" data-v="1">${ic('msg')}Пригласить по SMS</button><button class="chip ${!app?'on':''}" data-a="nplApp" data-v="0">Без приложения</button></div>
+      <div class="note mt12">${ic('info')}<div>${app?'Игрок получит SMS со ссылкой на приложение. При первом входе он подтвердит согласие с правилами школы и обработкой данных; тест уровня проходить не нужно — группа уже назначена.':'Игрок не пользуется приложением: на занятия его записывает и оплату принимает тренер или админ. Согласие с правилами и обработкой данных — на бумаге.'}</div></div>
+      ${!app?`<label class="row fs14 mt12" style="align-items:flex-start;gap:8px"><input type="checkbox" id="nConsent" style="margin-top:3px"> Согласие на обработку данных подписано на бумаге</label>`:''}
+      <button class="btn pri mt16" data-a="nplDo">Создать игрока</button></div>`}
+    case 'priceOv':{const pl=player(s.pid);const t=tpl(s.tpl);const months=[0,1,2].map(k=>new Date(T0.getFullYear(),T0.getMonth()+k,1));
+      const scope=s.scope||'month';let k=s.k;if(k==null){k=s.ym?months.findIndex(d=>ymKey(d.getFullYear(),d.getMonth())===s.ym):-1;if(k<0)k=months.findIndex(d=>!abonPaid(pl.id,t.id,d.getFullYear(),d.getMonth())&&monthMembers(t,d.getFullYear(),d.getMonth()).includes(pl.id));if(k<0)k=0;s.k=k}
+      const d=months[k];const y=d.getFullYear(),m=d.getMonth();const base=billNoOv(t,pl.id,y,m);const cur=monthBill(t,pl.id,y,m);const permO=ovPerm(pl.id,t.id),monO=ovOf(pl.id,t.id,y,m);
+      const val=s.amt??String(scope==='month'?cur.amount:(permO?permO.amount:t.month)).replace('.',',');
+      return hd('Сумма к оплате')+`<div class="sh-b">
+      <div class="card row">${av(pl.name,colorOf(pl.id),'')}<div style="flex:1"><b>${esc(pl.name)}</b><div class="fs13 muted">${esc(t.title)} · ${WD[t.weekday]} ${t.time}</div></div></div>
+      <div class="seg mt12">${[['month','За один месяц'],['perm','Постоянно']].map(([v,l])=>`<button class="${scope===v?'on':''}" data-a="povScope" data-v="${v}">${l}</button>`).join('')}</div>
+      ${scope==='month'?`<div class="grp-h">Месяц</div><div class="chips wrap">${months.map((dd,i)=>{const paid=abonPaid(pl.id,t.id,dd.getFullYear(),dd.getMonth());return `<button class="chip ${i===k?'on':''}" ${paid?'disabled style="opacity:.45"':''} data-a="povMonth" data-v="${i}">${MN[dd.getMonth()]}${paid?' · оплачен':''}</button>`}).join('')}</div>
+        <div class="fs13 muted mt8" style="padding:0 4px">По тарифу за ${MN[m].toLowerCase()}: €${fmtE(base.amount)} · ${base.active.length} ${plural(base.active.length,'занятие','занятия','занятий')}${monO?` · сейчас установлено €${fmtE(monO.amount)}`:''}</div>`
+       :`<div class="fs13 muted mt8" style="padding:0 4px">Новая цена абонемента в месяц для этого игрока — вместо €${fmtE(monthPrice(t,null))} по тарифу. Действует со следующих оплат, неполные месяцы считаются от неё.${permO?` Сейчас: €${fmtE(permO.amount)}.`:''}</div>`}
+      <div class="f2 f-group mt12"><div class="field"><label>Сумма, €</label><input id="povAmt" type="text" inputmode="decimal" value="${esc(val)}" oninput="this.value=this.value.replace(/\\./g,',').replace(/[^\\d,]/g,'').replace(/,(?=.*,)/g,'').replace(/(,\\d{2}).+$/,'$1');S.sheet.amt=this.value"></div><div class="field"><label>Причина (видит игрок)</label><input id="povNote" value="${esc(s.note??((scope==='month'?monO:permO)||{}).note??'')}" oninput="S.sheet.note=this.value" placeholder="Скидка, договорённость"></div></div>
+      <div class="note mt12">${ic('bell')}<div>Игрок увидит эту сумму в плашке «Оплатить» и в счёте, и получит уведомление. Уже оплаченные месяцы не меняются.</div></div>
+      <button class="btn pri mt16" data-a="povDo">Сохранить</button>
+      ${(scope==='month'?monO:permO)?`<button class="btn ghost mt8" data-a="povReset">Вернуть сумму по тарифу</button>`:''}</div>`}
+    case 'doc':{const d=DOCS[s.d]||DOCS.rules;return hd(d.ru)+`<div class="sh-b"><div class="fs13 muted" style="padding:0 4px 8px">Оригинал на латышском — так документ опубликован на tenly.lv.</div><div class="card doc-t"><b style="font-size:16px">${esc(d.t)}</b>${d.h}</div>${s.d==='consent'&&S.role!=='new'&&me()?`<button class="btn ${(me().consent||{}).photo?'sec':'pri'} mt12" data-a="photoOk">${(me().consent||{}).photo?'Отозвать согласие на фото и видео':'Разрешить публикацию фото и видео'}</button>`:''}</div>`}
     case 'lang':return hd('Язык')+`<div class="sh-b">${[['lv','🇱🇻','Latviešu'],['ru','🇷🇺','Русский'],['en','🇬🇧','English']].map(([k,f,n])=>`<button class="lang ${k==='ru'?'on':''}" data-a="langPick" data-k="${k}"><span class="fl">${f}</span>${n}${k==='ru'?`<span class="ck">${ic('check',22)}</span>`:''}</button>`).join('')}<div class="small-note">В прототипе показан русский интерфейс. В приложении будут все 3 языка, включая уведомления и чеки.</div></div>`;
   case 'cards':return hd('Способы оплаты')+`<div class="sh-b"><div class="cardviz"><div class="between"><b>Visa</b><span class="fs13">основная</span></div><div class="num">•••• •••• •••• 4242</div><div class="fs13">${esc(me().name.toUpperCase())} · 12/28</div></div><button class="btn sec mt12">${ic('plus',18)}Добавить карту</button></div>`;
   case 'notifs':return hd('Уведомления')+`<div class="sh-b"><div class="list plain">${[['Напоминание о тренировке','За 3 часа до начала',1],['Оплата абонемента','За 3 дня до даты оплаты',1],['Освободилось место','В группах из листа ожидания',1],['Новости школы','Турниры и события',0]].map(([a,b,on])=>`<div class="li"><div class="lt"><b>${a}</b><span>${b}</span></div><label class="switch"><input type="checkbox" ${on?'checked':''}><span></span></label></div>`).join('')}</div></div>`;
@@ -1839,7 +1869,7 @@ function sheet(){
       <div class="seg">${[['abon','Абонемент'],['single','Разовые'],['other','Другое']].map(([k,l])=>`<button class="${what===k?'on':''}" data-a="recvWhat" data-v="${k}">${l}</button>`).join('')}</div>
       ${what==='abon'?(myGroups.length?`
         ${myGroups.length>1?`<div class="field"><label>Группа</label><select onchange="S.sheet.tpl=this.value;S.sheet.mk=null;render()">${myGroups.map(t=>`<option value="${t.id}" ${t.id===gT.id?'selected':''}>${esc(t.title)} · ${WD[t.weekday]} ${t.time}</option>`).join('')}</select></div>`:`<div class="fs14" style="padding:0 4px 8px">${esc(gT.title)} · ${WDA[gT.weekday]} ${gT.time}</div>`}
-        <div class="grp-h">За какой месяц</div>
+        <div class="grp-h"><span>За какой месяц</span>${S.role==='admin'?`<button class="lnk" style="color:var(--pri);font-weight:600" data-a="priceOvOpen" data-pid="${pl.id}" data-tpl="${gT.id}" data-ym="${selM>=0?ymKey(months[selM].getFullYear(),months[selM].getMonth()):''}">Изменить сумму</button>`:''}</div>
         ${months.map((d,k)=>{const paid=abonPaid(pl.id,gT.id,d.getFullYear(),d.getMonth());const b=monthBill(gT,pl.id,d.getFullYear(),d.getMonth());return `<button class="opt ${selM===k&&!paid?'on':''} ${paid||!b.active.length?'dis':''}" data-a="recvMonth" data-v="${k}"><span class="rd"></span><span class="ot"><b>${MN[d.getMonth()]}</b><p>${paid?'уже оплачен':!b.active.length?'заморожен':`${b.active.length} ${plural(b.active.length,'занятие','занятия','занятий')}: ${b.active.map(x=>pYmd(x).getDate()).join(', ')}`}</p></span><span class="op">${paid?ic('check',20):`€${fmtE(b.amount)}`}</span></button>`}).join('')}`
         :`<div class="note warn">${ic('info')}<div>${esc(pl.name.split(' ')[0])} пока не в группе. Сначала добавьте игрока в группу (карточка занятия → «Добавить игрока»), или примите оплату как «Разовые».</div></div>`):''}
       ${what==='single'?`<div class="grp-h">За какие занятия</div><div class="list">${sessions.map(x=>{const b=x.singles.find(b=>b.uid===pl.id);const paidB=b&&(b.pay!=='cash'||D.cashGot[b.id]);const mem=memOn(x.t,pl.id,ymd(x.start));const on=sel.includes(x.id);
@@ -2019,6 +2049,26 @@ const A={
   demoPid:e=>{S.pid=e.dataset.v;setRole('player')},
   demoCoach:e=>{S.coachId=e.dataset.v;setRole('coach')},
   doc:e=>openSheet('doc',{d:e.dataset.d}),
+  priceOvOpen:e=>{if(S.role!=='admin')return;openSheet('priceOv',{pid:e.dataset.pid,tpl:e.dataset.tpl,ym:e.dataset.ym||null})},
+  povScope:e=>{S.sheet.scope=e.dataset.v;S.sheet.amt=null;S.sheet.note=null;render()},
+  povMonth:e=>{S.sheet.k=+e.dataset.v;S.sheet.amt=null;S.sheet.note=null;render()},
+  povDo:()=>{const s=S.sheet;const pl=player(s.pid);const t=tpl(s.tpl);const raw=(document.getElementById('povAmt')||{}).value||'';const note=((document.getElementById('povNote')||{}).value||'').trim();
+    if(!/\d/.test(raw)){toast('Введите сумму');return}const amt=decE(raw);const scope=s.scope||'month';const d=new Date(T0.getFullYear(),T0.getMonth()+(s.k||0),1);const y=d.getFullYear(),m=d.getMonth();
+    if(scope==='month'&&abonPaid(pl.id,t.id,y,m)){toast(`${MN[m]} уже оплачен — сумму не изменить`);return}
+    const key=scope==='month'?`${pl.id}|${t.id}|${ymKey(y,m)}`:`${pl.id}|${t.id}`;D.priceOv=D.priceOv||{};D.priceOv[key]={amount:amt,note,by:whoAmI(),at:ymd(T0)};
+    const what=scope==='month'?`за ${MN[m].toLowerCase()} — €${fmtE(amt)}`:`€${fmtE(amt)} в месяц`;
+    sendMsg({kind:'info',title:'Сумма абонемента изменена',text:`Абонемент «${t.title}» (${WDA[t.weekday]} в ${t.time}): ${what}.${note?' '+note:''}`,toUids:[pl.id]});
+    staffMsg([],'Изменил(а) сумму к оплате',`${pl.name}, «${t.title}»: ${what}${note?' · '+note:''}`);S.sheet=null;toast(`${pl.name.split(' ')[0]}: ${what}`)},
+  povReset:()=>{const s=S.sheet;const pl=player(s.pid);const t=tpl(s.tpl);const scope=s.scope||'month';const d=new Date(T0.getFullYear(),T0.getMonth()+(s.k||0),1);
+    delete D.priceOv[scope==='month'?`${pl.id}|${t.id}|${ymKey(d.getFullYear(),d.getMonth())}`:`${pl.id}|${t.id}`];staffMsg([],'Вернул(а) сумму по тарифу',`${pl.name}, «${t.title}»`);S.sheet=null;toast('Сумма снова по тарифу')},
+  nplLv:e=>{nplKeep();S.sheet.lv=e.dataset.v;render()},
+  nplApp:e=>{nplKeep();S.sheet.app=e.dataset.v==='1';render()},
+  nplDo:()=>{nplKeep();const s=S.sheet;const name=[(s.nName||'').trim(),(s.nSur||'').trim()].filter(Boolean).join(' ');const phone=(s.nPhone||'').trim();const app=s.app!==false;const lv=s.lv||'mid';
+    if(!(s.nName||'').trim()){toast('Введите имя');return}if(app&&phone.replace(/\D/g,'').length<8){toast('Для приглашения нужен номер телефона');return}
+    const dig=phone.replace(/\D/g,'');if(dig.length>=8&&D.players.some(p=>!p.deleted&&(p.phone||'').replace(/\D/g,'')===dig)){toast('Игрок с таким телефоном уже есть');return}
+    const paper=!app&&!!(document.getElementById('nConsent')||{}).checked;
+    const p={id:'pa'+Date.now(),name,self:CATS[lv].min,hidden:null,phone:dig.length>6?phone:'',mail:(s.nMail||'').trim(),pk:'',noApp:!app,invited:app?ymd(T0):null,createdBy:'admin',consent:paper?{rules:true,data:true,photo:false,at:ymd(T0),paper:true}:null};
+    D.players.push(p);staffMsg([],'Создал(а) профиль игрока',`${name} · ${CATS[lv].name} · ${app?'приглашение по SMS':'без приложения'}`);S.sheet=null;go('aPlayer',{id:p.id});toast(app?`${name.split(' ')[0]}: профиль создан, SMS-приглашение отправлено`:`${name.split(' ')[0]}: профиль создан`)},
   photoOk:e=>{const u=me();u.consent=u.consent||{};u.consent.photo=!u.consent.photo;toast(u.consent.photo?'Разрешение на фото и видео дано':'Разрешение на фото и видео отозвано')},
   openDemo:()=>{if(innerWidth>600){toast('Сменить сценарий можно в панели слева');return}openSheet('demo')},
   role:e=>setRole(e.dataset.r),
