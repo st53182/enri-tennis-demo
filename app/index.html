@@ -490,6 +490,7 @@ card:'<rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20M6 15h
 cash:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
 filter:'<path d="M4 6h16M7 12h10M10 18h4"/>',
 plus:'<path d="M12 5v14M5 12h14"/>',
+minus:'<path d="M5 12h14"/>',
 chevR:'<path d="M9 6l6 6-6 6"/>',chevL:'<path d="M15 5l-7 7 7 7"/>',chevD:'<path d="M6 9l6 6 6-6"/>',
 check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
 x:'<path d="M6 6l12 12M18 6 6 18"/>',
@@ -692,7 +693,7 @@ function seedData(){
   // who has paid the subscription for the current month (most did; a few have not yet)
   const abonPaid={};const ym0=`${T0.getFullYear()}-${String(T0.getMonth()+1).padStart(2,'0')}`;
   tpls.forEach(t=>t.members.forEach(u=>{if(u==='p1'||(hash(u+t.id)%5!==0&&!(u==='p5'&&t.id==='t3')))abonPaid[`${u}|${t.id}|${ym0}`]=true}));
-  return {coaches,admins,players,tpls,bookings,memberships,requests,payments,credits,freezes,debts,waitlist,messages,closures:[],kicked:{},cancelledInst:{},abonPaid,priceOv:{},audit:seedAudit(),invSeq:1042,absences:[],attendance:{},cashGot:{}};
+  return {coaches,admins,players,tpls,bookings,memberships,requests,payments,credits,freezes,debts,waitlist,messages,closures:[],kicked:{},cancelledInst:{},abonPaid,priceOv:{},credAdj:[],audit:seedAudit(),invSeq:1042,absences:[],attendance:{},cashGot:{}};
 }
 
 /* ---------- state ---------- */
@@ -878,9 +879,11 @@ const assignedGroup=u=>u&&u.hidden!=null&&catOf(u.hidden)!==catOf(u.self);
 function abonDebt(u,t,y,m){const b=monthBill(t,u,y,m);if(!b.active.length||abonPaid(u,t.id,y,m))return null;
   const mm=D.memberships.find(x=>x.tpl===t.id&&x.uid===u&&x.pay==='cash'&&!x.paid&&x.since.slice(0,7)===ymKey(y,m));if(mm)return null;
   return{id:`C:${u}|${t.id}|${ymKey(y,m)}`,pid:u,title:`Абонемент за ${MN[m].toLowerCase()}: ${t.title}`,detail:`${b.active.length} ${plural(b.active.length,'занятие','занятия','занятий')} · ${WD[t.weekday]} ${t.time} · не оплачен`,amount:b.amount,tpl:t.id,y,m}}
-function debtById(id){const d=debts().find(d=>d.id===id);if(d)return d;if(id.startsWith('C:')){const[u,tid,ym]=id.slice(2).split('|');const[y,mo]=ym.split('-').map(Number);const t=tpl(tid);return t&&abonDebt(u,t,y,mo-1)}return null}
+function debtById(id){const d=debts().find(d=>d.id===id);if(d)return d;if(id.startsWith('C:')){const[u,tid,ym]=id.slice(2).split('|');const[y,mo]=ym.split('-').map(Number);const t=tpl(tid);if(!t)return null;
+  const mm=D.memberships.find(x=>x.tpl===tid&&x.uid===u&&x.pay==='cash'&&!x.paid&&x.since.slice(0,7)===ym);if(mm)return debts().find(d=>d.id==='M:'+mm.inv)||null; // first month on site: same debt as in the session card
+  return abonDebt(u,t,y,mo-1)}return null}
 function abonInvoice(u,t,y,m,method,extra={}){const b=monthBill(t,u,y,m);
-  return addInvoice({uid:u,kind:'abon',title:`Абонемент за ${MN[m].toLowerCase()}: ${t.title}`,sessions:b.active,period:{from:ymd(new Date(y,m,1)),to:ymd(new Date(y,m+1,0))},lines:[{name:`Абонемент «${t.title}» за ${MN[m].toLowerCase()}`,detail:b.active.map(ds=>dShort(pYmd(ds))).join(', '),sum:b.amount}],amount:b.amount,method,...extra})}
+  return addInvoice({uid:u,kind:'abon',manual:!!b.manual,title:`Абонемент за ${MN[m].toLowerCase()}: ${t.title}`,sessions:b.active,period:{from:ymd(new Date(y,m,1)),to:ymd(new Date(y,m+1,0))},lines:[{name:`Абонемент «${t.title}» за ${MN[m].toLowerCase()}`,detail:b.manual?'Сумма по договорённости':b.active.map(ds=>dShort(pYmd(ds))).join(', '),sum:b.amount}],amount:b.amount,method,...extra})}
 const tLabel=t=>`${t.title} · ${WD[t.weekday].toLowerCase()} ${t.time}`;
 /* subscription months the player still has to pay: unpaid current month (overdue) and next month once the 3-day window opens */
 function abonDues(u){const out=[];const nm=nextMonthStart();
@@ -1350,14 +1353,14 @@ function grouped2(list){const m=new Map();list.forEach(x=>{const k=ymd(x.start);
 SCREENS.credits=()=>{
   const u=me();const cs=credits();const bal=balanceH();
   const spent=D.bookings.filter(b=>b.uid===u.id&&b.useH&&!b.cancelled).map(b=>({b,x:instById(b.inst)})).filter(o=>o.x);
-  const gone=D.credits.filter(c=>c.uid===u.id&&c.left>0&&c.exp<ymd(T0));
+  const gone=D.credits.filter(c=>c.uid===u.id&&c.left>0&&c.exp<ymd(T0));const adj=(D.credAdj||[]).filter(a=>a.uid===u.id);
   return `${navbar('Отыгрыши')}<div class="content no-tab" data-scroll="credits">
     <div class="card"><div class="between"><div><div class="muted fs13 b">Баланс</div><div style="font-size:40px;font-weight:800;letter-spacing:-.03em">${fmtH(bal)}</div></div><div class="balrow" style="width:auto;padding:0;margin:0;background:none"><div class="lic" style="width:56px;height:56px;border-radius:18px">${ic('repeat',28)}</div></div></div>
       <div class="fs13 muted mt8" style="line-height:1.5">Если вы оплатили занятие и отменили его в срок — разовую запись или «Не приду» в своей группе — накануне до 14:00 (тренировки до 14:00) или до 20:00 (тренировки с 14:00), — его длительность возвращается на баланс в часах. Часы действуют ${CREDIT_DAYS} дней. При записи они списываются, а если их не хватает — остаток можно доплатить картой или наличными на месте.</div>
       <button class="btn pri sm mt12" data-a="tab" data-n="schedule">Выбрать тренировку</button></div>
     ${freeCard()}
     ${cs.length?`<div class="grp-h">Начисления</div><div class="list">${cs.map(c=>`<div class="li"><div class="lic" style="background:var(--ball);color:#3d4a07">${ic('plus',18)}</div><div class="lt"><b>+${fmtH(c.hours)}${c.left<c.hours?` <span class="muted fs13" style="font-weight:500">· осталось ${fmtH(c.left)}</span>`:''}</b><span>${esc(c.why)}${c.when?` (${c.when})`:''}: ${esc(c.src)}</span></div><span class="tag ${dayDiff(pYmd(c.exp))<14?'warn':''}">до ${dShort(pYmd(c.exp))}</span></div>`).join('')}</div>`:''}
-    ${spent.length||gone.length?`<div class="grp-h">Списания</div><div class="list">${spent.map(({b,x})=>`<button class="li" data-a="openTr" data-id="${x.id}"><div class="lic">${ic('check',18)}</div><div class="lt"><b>−${fmtH(b.useH)}${b.extra?` <span class="muted fs13" style="font-weight:500">+ доплата €${fmtE(b.extra)}</span>`:''}</b><span>${esc(x.t.title)} · ${dShort(x.start)}</span></div>${ic('chevR')}</button>`).join('')}${gone.map(c=>`<div class="li" style="opacity:.6"><div class="lic">${ic('clock',18)}</div><div class="lt"><b>−${fmtH(c.left)} сгорело</b><span>${esc(c.why)}${c.when?` (${c.when})`:''}: ${esc(c.src)}</span></div></div>`).join('')}</div>`:''}
+    ${spent.length||gone.length||adj.length?`<div class="grp-h">Списания</div><div class="list">${adj.map(a=>`<div class="li"><div class="lic" style="background:var(--warn-soft);color:#92400e">${ic('minus',18)}</div><div class="lt"><b>−${fmtH(-a.h)}</b><span>Списано администратором ${dShort(pYmd(a.at))}: ${esc(a.note)}</span></div></div>`).join('')}${spent.map(({b,x})=>`<button class="li" data-a="openTr" data-id="${x.id}"><div class="lic">${ic('check',18)}</div><div class="lt"><b>−${fmtH(b.useH)}${b.extra?` <span class="muted fs13" style="font-weight:500">+ доплата €${fmtE(b.extra)}</span>`:''}</b><span>${esc(x.t.title)} · ${dShort(x.start)}</span></div>${ic('chevR')}</button>`).join('')}${gone.map(c=>`<div class="li" style="opacity:.6"><div class="lic">${ic('clock',18)}</div><div class="lt"><b>−${fmtH(c.left)} сгорело</b><span>${esc(c.why)}${c.when?` (${c.when})`:''}: ${esc(c.src)}</span></div></div>`).join('')}</div>`:''}
   </div>`;
 };
 SCREENS.invoice=(p)=>{
@@ -1370,7 +1373,7 @@ SCREENS.invoice=(p)=>{
   const ses=(inv.sessions||[]).slice().sort();
   const per=inv.period||(ses.length?(inv.kind==='abon'?(d0=>({from:ymd(new Date(d0.getFullYear(),d0.getMonth(),1)),to:ymd(new Date(d0.getFullYear(),d0.getMonth()+1,0))}))(pYmd(ses[0])):{from:ses[0],to:ses.at(-1)}):{from:inv.date,to:inv.date});
   const gross=inv.lines.reduce((a,l)=>a+l.sum,0);const credG=inv.creditSum||0;
-  const nameHtml=inv.kind==='other'?esc(inv.lines[0].name):inv.kind==='extra'?`Piemaksa par ${inv.extraH===0.5?'pusstundu':String(inv.extraH).replace('.',',')+' h'}<br>Nodarbība: ${ses.map(x=>lvDate(pYmd(x))).join('; ')}${inv.time?', '+inv.time:''}`:`Tenisa pakalpojumi${ses.length?`<br>${ses.length} ${ses.length===1?'nodarbība':'nodarbības'}: (${ses.map(x=>lvDate(pYmd(x))).join('; ')})`:`<br><span style="color:#64748b">${esc(inv.lines[0].name)}</span>`}`;
+  const nameHtml=inv.kind==='other'?esc(inv.lines[0].name):inv.manual?'Tenisa pakalpojumi':inv.kind==='extra'?`Piemaksa par ${inv.extraH===0.5?'pusstundu':String(inv.extraH).replace('.',',')+' h'}<br>Nodarbība: ${ses.map(x=>lvDate(pYmd(x))).join('; ')}${inv.time?', '+inv.time:''}`:`Tenisa pakalpojumi${ses.length?`<br>${ses.length} ${ses.length===1?'nodarbība':'nodarbības'}: (${ses.map(x=>lvDate(pYmd(x))).join('; ')})`:`<br><span style="color:#64748b">${esc(inv.lines[0].name)}</span>`}`;
   const totNet=net(inv.amount),vat=Math.round((inv.amount-totNet)*100)/100;
   const cell='padding:8px 4px;border-bottom:1px solid #e5e7eb;vertical-align:top';
   return `${navbar('Счёт')}<div class="content no-tab" data-scroll="inv${p.id}">
@@ -1615,7 +1618,7 @@ SCREENS.aPlayer=(p)=>{
     <div class="sec-t"><h3>Оплаты</h3><button data-a="recvOpen" data-pid="${pl.id}">+ Принять</button></div>
     <div class="list">${debts(pl.id).length?debts(pl.id).map(debtRow).join(''):`<div class="li"><div class="lic" style="background:var(--ok-soft);color:var(--ok)">${ic('check',18)}</div><div class="lt"><b>Долгов нет</b><span>Все занятия и абонементы оплачены</span></div></div>`}</div>
     <div class="sec-t"><h3>Отыгрыши</h3></div>
-    <div class="card between"><div><div style="font-size:26px;font-weight:800">${fmtH(balanceH(pl.id))}</div><div class="fs13 muted">${credits(pl.id).length?`ближайшие сгорают ${dShort(pYmd(credits(pl.id)[0].exp))}`:'нет доступных часов'}</div></div><button class="btn sec sm" data-a="aCredit" data-id="${pl.id}">${ic('plus',16)}Начислить 1 ч</button></div>
+    <div class="card between"><div><div style="font-size:26px;font-weight:800">${fmtH(balanceH(pl.id))}</div><div class="fs13 muted">${credits(pl.id).length?`ближайшие сгорают ${dShort(pYmd(credits(pl.id)[0].exp))}`:'нет доступных часов'}</div>${(D.credAdj||[]).filter(a=>a.uid===pl.id).slice(0,3).map(a=>`<div class="fs13 mt8" style="color:#92400e">−${fmtH(-a.h)} · ${esc(a.note)} · ${dShort(pYmd(a.at))}</div>`).join('')}</div><button class="btn sec sm" data-a="sheet" data-n="credAdj" data-id="${pl.id}">${ic('repeat',16)}Изменить</button></div>
     <button class="btn pri mt20" data-a="saveHidden" data-id="${pl.id}">Сохранить</button>
     <div class="sec-t"><h3>Доступ</h3></div>
     ${pl.inactive?`<div class="note warn">${ic('lock')}<div>Аккаунт деактивирован — игрок не может войти и записываться. Записи и места сохранены.</div></div>`:''}
@@ -1800,7 +1803,16 @@ function sheet(){
       <h2 style="margin:18px 0 6px;font-size:24px">${esc(s.title)}</h2><p class="muted" style="margin:0 0 18px;line-height:1.45">${s.text}</p>
       ${s.noCal?'':`<button class="btn sec" data-a="addCal">${ic('cal',18)}Добавить в календарь</button>`}${s.inv&&!isReceipt(D.payments.find(p=>p.id===s.inv))?`<button class="btn ghost mt8" data-a="openInv" data-id="${s.inv}">${ic('doc',18)}Открыть счёт</button>`:''}<button class="btn pri mt8" data-a="closeSheet">Готово</button></div></div>`;
   case 'confirm':return hd(s.title)+`<div class="sh-b"><p class="fs15" style="line-height:1.5;margin:0 4px 16px">${s.text}</p><button class="btn ${s.danger?'danger':'pri'}" data-a="${s.yes}" data-id="${s.id||''}">${s.yesLabel}</button><button class="btn ghost mt8" data-a="closeSheet">Отмена</button></div>`;
-  case 'newPl':{const lv=s.lv||'mid';const app=s.app!==false;const v=k=>esc(s[k]??'');
+  case 'credAdj':{const pl=player(s.id);const bal=balanceH(pl.id);const d=s.d??-1;
+      return hd('Баланс отыгрышей')+`<div class="sh-b">
+      <div class="card row">${av(pl.name,colorOf(pl.id),'')}<div style="flex:1"><b>${esc(pl.name)}</b><div class="fs13 muted">Сейчас на балансе: ${fmtH(bal)}</div></div></div>
+      <div class="seg mt12">${[['-','Списать'],['+','Начислить']].map(([v,l])=>`<button class="${(d<0?'-':'+')===v?'on':''}" data-a="caSign" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="between mt16"><div class="b">${d<0?'Списать':'Начислить'}</div><div class="stepper"><button data-a="caStep" data-d="-0.5">−</button><b>${fmtH(Math.abs(d))}</b><button data-a="caStep" data-d="0.5">+</button></div></div>
+      <div class="fs13 muted mt8" style="padding:0 4px">После: <b>${fmtH(Math.max(0,bal+d))}</b>${d<0&&-d>bal?` — больше, чем есть на балансе (${fmtH(bal)})`:''}</div>
+      <div class="field mt12"><label>Причина — её увидит игрок${d<0?'':' (необязательно)'}</label><input id="caNote" value="${esc(s.note||'')}" oninput="S.sheet.note=this.value" placeholder="${d<0?'Перерасчёт абонемента':'Компенсация'}"></div>
+      <div class="note mt12">${ic('bell')}<div>Игрок получит уведомление, а в разделе «Отыгрыши» увидит строку с причиной. ${d<0?'Списываются сначала часы, которые сгорают раньше.':'Часы действуют '+CREDIT_DAYS+' дней.'}</div></div>
+      <button class="btn pri mt16" data-a="caDo" ${(d<0&&-d>bal)||d===0?'disabled':''}>${d<0?'Списать':'Начислить'} ${fmtH(Math.abs(d))}</button></div>`}
+    case 'newPl':{const lv=s.lv||'mid';const app=s.app!==false;const v=k=>esc(s[k]??'');
       return hd('Новый игрок')+`<div class="sh-b">
       <div class="f2 f-group"><div class="field"><label>Имя</label><input id="nName" value="${v('nName')}" placeholder="Анна" autocomplete="off"></div><div class="field"><label>Фамилия</label><input id="nSur" value="${v('nSur')}" placeholder="Берзиня" autocomplete="off"></div></div>
       <div class="field"><label>Телефон</label><input id="nPhone" inputmode="tel" value="${s.nPhone!=null?v('nPhone'):'+371 '}" autocomplete="off"></div>
@@ -1900,6 +1912,7 @@ function sheet(){
         <button class="opt ${opt==='month'?'on':''}" data-a="rmOpt" data-v="month"><span class="rd"></span><span class="ot"><b>Удалить из группы с ${dShort(nm)}</b><p>Ходит до конца ${MG[x.start.getMonth()]} — оплаченный месяц не пропадает; за ${monthName(nm)} списание не будет${paidSessionsFrom(t,pl.id,ymd(nm))?` (уже оплаченные дальше занятия вернутся часами)`:''}</p></span></button>`
       :`<div class="note">${ic('info')}<div>Игрок будет убран с занятия ${dShort(x.start)}; место освободится для других.</div></div>`}
       ${refundH?`<div class="list plain mt12"><div class="li"><div class="lt"><b>Вернуть ${fmtH(refundH)} на баланс отыгрышей</b><span>Только за оплаченные занятия, которые игрок не посетит</span></div><label class="switch"><input type="checkbox" ${s.refund!==false?'checked':''} onchange="S.sheet.refund=this.checked"><span></span></label></div></div>`:''}
+      ${!refundH&&isMem&&opt!=='month'?`<div class="note warn mt12">${ic('info')}<div>Абонемент за ${MN[x.start.getMonth()].toLowerCase()} не отмечен как оплаченный — отыгрыш не начислится. Если игрок уже заплатил, сначала отметьте оплату («Принять оплату»). Часы можно начислить и вручную — в карточке игрока, «Отыгрыши».</div></div>`:''}
       <div class="field mt12"><label>Комментарий для игрока (необязательно)</label><input value="${esc(s.note||'')}" oninput="S.sheet.note=this.value" placeholder="Например: перевели в другую группу"></div>
       <button class="btn danger mt16" data-a="rmDo">${opt==='once'||opt==='single'?'Убрать с занятия':'Удалить из группы'}</button></div>`;}
   case 'addPl':{const x=instById(s.inst);const t=x.t;const inIds=participants(x).map(p=>p.id);
@@ -2049,6 +2062,14 @@ const A={
   demoPid:e=>{S.pid=e.dataset.v;setRole('player')},
   demoCoach:e=>{S.coachId=e.dataset.v;setRole('coach')},
   doc:e=>openSheet('doc',{d:e.dataset.d}),
+  caSign:e=>{const a=Math.abs(S.sheet.d??-1)||1;S.sheet.d=e.dataset.v==='-'?-a:a;render()},
+  caStep:e=>{const s=S.sheet;const sg=(s.d??-1)<0?-1:1;const a=Math.max(0.5,Math.abs(s.d??-1)+ +e.dataset.d);s.d=sg*a;render()},
+  caDo:()=>{const s=S.sheet;const pl=player(s.id);const d=s.d??-1;const note=((document.getElementById('caNote')||{}).value||'').trim();const by=whoAmI();
+    if(d<0&&!note){toast('Укажите причину — её увидит игрок');return}
+    if(d<0){if(-d>balanceH(pl.id)){toast('На балансе меньше часов');return}const alloc=spendHours(-d,pl.id);(D.credAdj=D.credAdj||[]).unshift({id:'ca'+Date.now(),uid:pl.id,h:d,note,by,at:ymd(T0),alloc})}
+    else addCredit(null,pl.id,'Начислено администратором',d,note||'без комментария');
+    sendMsg({kind:'info',title:'Баланс отыгрышей изменён',text:`${d<0?'Списано':'Начислено'} ${fmtH(Math.abs(d))}${note?': '+note:''}. На балансе: ${fmtH(balanceH(pl.id))}.`,toUids:[pl.id]});
+    staffMsg([],d<0?'Списал(а) отыгрыши':'Начислил(а) отыгрыши',`${pl.name}: ${d<0?'−':'+'}${fmtH(Math.abs(d))}${note?' · '+note:''}`);S.sheet=null;toast(`${pl.name.split(' ')[0]}: ${d<0?'−':'+'}${fmtH(Math.abs(d))}, на балансе ${fmtH(balanceH(pl.id))}`)},
   priceOvOpen:e=>{if(S.role!=='admin')return;openSheet('priceOv',{pid:e.dataset.pid,tpl:e.dataset.tpl,ym:e.dataset.ym||null})},
   povScope:e=>{S.sheet.scope=e.dataset.v;S.sheet.amt=null;S.sheet.note=null;render()},
   povMonth:e=>{S.sheet.k=+e.dataset.v;S.sheet.amt=null;S.sheet.note=null;render()},
@@ -2362,8 +2383,8 @@ function removeUser(pid){const p=player(pid);const now=new Date();let nB=0,nG=0;
   const h=balanceH(pid);D.credits.forEach(c=>{if(c.uid===pid)c.left=0});p.deleted=true;p.deletedAt=ymd(T0);p.pk='';p.phone='';return{nB,nG,h}}
 function userImpact(pid){const now=new Date();return{nB:D.bookings.filter(b=>b.uid===pid&&!b.cancelled&&(instById(b.inst)||{start:0}).start>now).length,groups:D.tpls.filter(t=>!t.deleted&&t.members.includes(pid)),nW:D.waitlist.filter(w=>w.uid===pid).length,h:balanceH(pid)}}
 function renewInvoice(ri,method,extra={}){const t=ri.t;const y=ri.due.getFullYear(),mo=ri.due.getMonth();
-  return addInvoice({uid:'p1',kind:'abon',title:`Абонемент за ${ri.month}: ${t.title}`,sessions:ri.bill.active,period:{from:ymd(new Date(y,mo,1)),to:ymd(new Date(y,mo+1,0))},
-    lines:[{name:`Абонемент «${t.title}» за ${ri.month}`,detail:ri.bill.active.map(ds=>dShort(pYmd(ds))).join(', '),sum:ri.amount}],amount:ri.amount,method,...extra})}
+  return addInvoice({uid:'p1',kind:'abon',manual:!!ri.bill.manual,title:`Абонемент за ${ri.month}: ${t.title}`,sessions:ri.bill.active,period:{from:ymd(new Date(y,mo,1)),to:ymd(new Date(y,mo+1,0))},
+    lines:[{name:`Абонемент «${t.title}» за ${ri.month}`,detail:ri.bill.manual?'Сумма по договорённости':ri.bill.active.map(ds=>dShort(pYmd(ds))).join(', '),sum:ri.amount}],amount:ri.amount,method,...extra})}
 /* value of a single booking that was actually paid, in hours (card, cash already received, credit hours + paid top-up) */
 function paidHours(x,b){if(!b)return 0;const need=x.t.dur/60;
   if(b.pay==='card')return need;
