@@ -693,7 +693,7 @@ function seedData(){
   // who has paid the subscription for the current month (most did; a few have not yet)
   const abonPaid={};const ym0=`${T0.getFullYear()}-${String(T0.getMonth()+1).padStart(2,'0')}`;
   tpls.forEach(t=>t.members.forEach(u=>{if(u==='p1'||(hash(u+t.id)%5!==0&&!(u==='p5'&&t.id==='t3')))abonPaid[`${u}|${t.id}|${ym0}`]=true}));
-  return {coaches,admins,players,tpls,bookings,memberships,requests,payments,credits,freezes,debts,waitlist,messages,closures:[],kicked:{},cancelledInst:{},abonPaid,priceOv:{},credAdj:[],audit:seedAudit(),invSeq:1042,absences:[],attendance:{},cashGot:{}};
+  return {coaches,admins,players,tpls,bookings,memberships,requests,payments,credits,freezes,debts,waitlist,messages,closures:[],kicked:{},cancelledInst:{},abonPaid,priceOv:{},credAdj:[],acct:{mail:'',auto:false,sent:[]},audit:seedAudit(),invSeq:1042,absences:[],attendance:{},cashGot:{}};
 }
 
 /* ---------- state ---------- */
@@ -1617,6 +1617,7 @@ SCREENS.aPlayer=(p)=>{
     <div class="list">${groups.length?groups.map(t=>{const fz=freezeOf(t.id,pl.id);return `<div class="li"><div class="lic">${ic(fz?'snow':'repeat',18)}</div><div class="lt"><b>${esc(t.title)}</b><span>${WD[t.weekday]} ${t.time} · €${fmtE(mpOf(t,pl.id))}/мес</span><span style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">${fz?`<span class="tag pri">Заморожено ${fzRange(fz.from,fz.to)}</span>`:`<span class="tag ${payPending(pl.id)?'warn':'ok'}">${payPending(pl.id)?'Ожидает оплаты':'Оплачено'}</span>`}${ovPerm(pl.id,t.id)?`<span class="tag warn">Индивидуальная цена</span>`:''}<button class="tag" data-a="priceOvOpen" data-pid="${pl.id}" data-tpl="${t.id}">${ic('cash')}Изменить сумму</button></span></div>${fz?`<button class="btn ghost sm" data-a="unfreeze" data-tpl="${t.id}" data-pid="${pl.id}">Снять</button>`:`<button class="btn sec sm" data-a="freezeOpen" data-tpl="${t.id}" data-pid="${pl.id}">${ic('snow',16)}Заморозить</button>`}</div>`}).join(''):'<div class="li muted fs14">Нет постоянных групп</div>'}</div>
     <div class="sec-t"><h3>Оплаты</h3><button data-a="recvOpen" data-pid="${pl.id}">+ Принять</button></div>
     <div class="list">${debts(pl.id).length?debts(pl.id).map(debtRow).join(''):`<div class="li"><div class="lic" style="background:var(--ok-soft);color:var(--ok)">${ic('check',18)}</div><div class="lt"><b>Долгов нет</b><span>Все занятия и абонементы оплачены</span></div></div>`}</div>
+    ${(()=>{const ps=D.payments.filter(p=>p.uid===pl.id&&!p.cancelled&&p.amount>0).sort((a,b)=>a.date<b.date?1:-1);return ps.length?`<div class="grp-h">Счета и оплаты</div><div class="list">${ps.slice(0,6).map(p=>`<button class="li" data-a="openInv" data-id="${p.id}"><div class="lic">${ic('doc',18)}</div><div class="lt"><b>${esc(p.title)}</b><span>${dShort(pYmd(p.date))} · ${esc(p.method)}${isReceipt(p)?'':' · счёт № '+esc(p.no)}${p.paid?'':' · ожидает'}</span></div><b style="color:var(--text)">€${fmtE(p.amount)}</b></button>`).join('')}</div>`:''})()}
     <div class="sec-t"><h3>Отыгрыши</h3></div>
     <div class="card between"><div><div style="font-size:26px;font-weight:800">${fmtH(balanceH(pl.id))}</div><div class="fs13 muted">${credits(pl.id).length?`ближайшие сгорают ${dShort(pYmd(credits(pl.id)[0].exp))}`:'нет доступных часов'}</div>${(D.credAdj||[]).filter(a=>a.uid===pl.id).slice(0,3).map(a=>`<div class="fs13 mt8" style="color:#92400e">−${fmtH(-a.h)} · ${esc(a.note)} · ${dShort(pYmd(a.at))}</div>`).join('')}</div><button class="btn sec sm" data-a="sheet" data-n="credAdj" data-id="${pl.id}">${ic('repeat',16)}Изменить</button></div>
     <button class="btn pri mt20" data-a="saveHidden" data-id="${pl.id}">Сохранить</button>
@@ -1651,6 +1652,7 @@ SCREENS.aPay=()=>{
     <div class="kpis"><button class="kpi" data-a="aPaySeg" data-v="due" style="text-align:left"><small>Не оплачено</small><b style="color:${ds.length?'var(--warn)':'var(--ok)'}">€${fmtE(dueSum)}</b><span class="muted">${ds.length} ${plural(ds.length,'позиция','позиции','позиций')}</span></button>
       <button class="kpi" data-a="aPaySeg" data-v="paid" style="text-align:left"><small>Получено за ${MN[T0.getMonth()].toLowerCase()}</small><b>€${fmtE(mPaid.reduce((a,p)=>a+p.amount,0))}</b><span class="muted">${mPaid.length} ${plural(mPaid.length,'оплата','оплаты','оплат')}</span></button></div>
     <div class="card mt8" style="padding:12px 14px"><div class="fs13 muted b" style="margin-bottom:6px">Как платят в этом месяце</div>${Object.entries(PAY_GROUPS).map(([k,v])=>`<div class="between fs14" style="padding:3px 0"><span>${v}</span><b>€${by[k]||0}</b></div>`).join('')}</div>
+    <div class="list mt8"><button class="li" data-a="sheet" data-n="acct"><div class="lic">${ic('doc',18)}</div><div class="lt"><b>Отчёт для бухгалтера</b><span>Все оплаты и счета за месяц: Excel, PDF, отправка на e-mail${D.acct&&D.acct.mail?' · '+esc(D.acct.mail):''}</span></div><div class="lr">${ic('chevR')}</div></button></div>
     <div class="seg mt12"><button class="${seg==='due'?'on':''}" data-a="aPaySeg" data-v="due">Долги${ds.length?` · ${ds.length}`:''}</button><button class="${seg==='abon'?'on':''}" data-a="aPaySeg" data-v="abon">Абонементы</button><button class="${seg==='paid'?'on':''}" data-a="aPaySeg" data-v="paid">Оплачено</button></div>
     ${body}</div>`;
 };
@@ -1803,7 +1805,23 @@ function sheet(){
       <h2 style="margin:18px 0 6px;font-size:24px">${esc(s.title)}</h2><p class="muted" style="margin:0 0 18px;line-height:1.45">${s.text}</p>
       ${s.noCal?'':`<button class="btn sec" data-a="addCal">${ic('cal',18)}Добавить в календарь</button>`}${s.inv&&!isReceipt(D.payments.find(p=>p.id===s.inv))?`<button class="btn ghost mt8" data-a="openInv" data-id="${s.inv}">${ic('doc',18)}Открыть счёт</button>`:''}<button class="btn pri mt8" data-a="closeSheet">Готово</button></div></div>`;
   case 'confirm':return hd(s.title)+`<div class="sh-b"><p class="fs15" style="line-height:1.5;margin:0 4px 16px">${s.text}</p><button class="btn ${s.danger?'danger':'pri'}" data-a="${s.yes}" data-id="${s.id||''}">${s.yesLabel}</button><button class="btn ghost mt8" data-a="closeSheet">Отмена</button></div>`;
-  case 'credAdj':{const pl=player(s.id);const bal=balanceH(pl.id);const d=s.d??-1;
+  case 'acct':{const ms=acctMonths();const k=s.k??1;const d=ms[k];const ym=ymKey(d.getFullYear(),d.getMonth());const a=acctSum(ym);const st=D.acct||{};
+      return hd('Отчёт для бухгалтера')+`<div class="sh-b">
+      <div class="chips">${ms.map((m,i)=>`<button class="chip ${i===k?'on':''}" data-a="acctM" data-v="${i}">${MN[m.getMonth()]}${i===0?' (идёт)':''}</button>`).join('')}</div>
+      <div class="card mt8"><div class="between"><div><div class="fs13 muted b">Получено за ${MN[d.getMonth()].toLowerCase()}</div><b style="font-size:24px">€${fmtE(a.tot)}</b></div><div style="text-align:right" class="fs13 muted">${a.rows.length} ${plural(a.rows.length,'оплата','оплаты','оплат')}<br>${a.inv} ${plural(a.inv,'счёт','счёта','счетов')}</div></div>
+        <div class="between fs14 mt8"><span>Без PVN</span><b>€${money(a.net)}</b></div><div class="between fs14"><span>PVN 21%</span><b>€${money(a.vat)}</b></div>
+        <div class="mt8">${Object.entries(PAY_GROUPS).map(([g,v])=>`<div class="between fs13 muted" style="padding:2px 0"><span>${v}</span><span>€${fmtE(a.by[g]||0)}</span></div>`).join('')}</div></div>
+      <div class="list mt8">
+        <button class="li" data-a="acctCsv"><div class="lic">${ic('doc',18)}</div><div class="lt"><b>Скачать реестр оплат (Excel)</b><span>CSV: дата, документ, номер, клиент, personas kods, услуга, суммы с PVN и без, способ оплаты</span></div></button>
+        <button class="li" data-a="acctPdf"><div class="lic">${ic('doc',18)}</div><div class="lt"><b>Все счета за месяц (PDF)</b><span>${a.inv} ${plural(a.inv,'счёт','счёта','счетов')} одним файлом — откроется окно печати → «Сохранить как PDF»</span></div></button>
+      </div>
+      <div class="grp-h">Бухгалтер</div>
+      <div class="field"><label>E-mail бухгалтера</label><input id="acMail" inputmode="email" value="${esc(s.mail??st.mail??'')}" oninput="S.sheet.mail=this.value" placeholder="gramatvede@example.lv"></div>
+      <div class="list plain"><div class="li"><div class="lt"><b>Отправлять автоматически</b><span>1-го числа — отчёт и все счета за прошлый месяц</span></div><label class="switch"><input type="checkbox" ${(s.auto??st.auto)?'checked':''} onchange="S.sheet.auto=this.checked"><span></span></label></div></div>
+      <button class="btn pri mt12" data-a="acctSend">Отправить за ${MN[d.getMonth()].toLowerCase()} сейчас</button>
+      ${(st.sent||[]).length?`<div class="fs13 muted mt8" style="padding:0 4px">Отправлено: ${st.sent.slice(0,3).map(x=>`${esc(x.month)} → ${esc(x.to)} (${dShort(pYmd(x.at))})`).join('; ')}</div>`:''}
+      <div class="note mt12">${ic('info')}<div>В отчёт входят все полученные оплаты: картой и Apple/Google Pay в приложении (счёт), переводом и на месте (кассовый чек). В прототипе письмо не уходит — только отмечается отправка.</div></div></div>`}
+    case 'credAdj':{const pl=player(s.id);const bal=balanceH(pl.id);const d=s.d??-1;
       return hd('Баланс отыгрышей')+`<div class="sh-b">
       <div class="card row">${av(pl.name,colorOf(pl.id),'')}<div style="flex:1"><b>${esc(pl.name)}</b><div class="fs13 muted">Сейчас на балансе: ${fmtH(bal)}</div></div></div>
       <div class="seg mt12">${[['-','Списать'],['+','Начислить']].map(([v,l])=>`<button class="${(d<0?'-':'+')===v?'on':''}" data-a="caSign" data-v="${v}">${l}</button>`).join('')}</div>
@@ -2062,6 +2080,12 @@ const A={
   demoPid:e=>{S.pid=e.dataset.v;setRole('player')},
   demoCoach:e=>{S.coachId=e.dataset.v;setRole('coach')},
   doc:e=>openSheet('doc',{d:e.dataset.d}),
+  acctM:e=>{S.sheet.k=+e.dataset.v;render()},
+  acctCsv:()=>{const d=acctMonths()[S.sheet.k??1];const ym=ymKey(d.getFullYear(),d.getMonth());const csv=acctCSV(ym);window.__lastExport={name:`tenly-maksajumi-${ym}.csv`,text:csv};saveFile(`tenly-maksajumi-${ym}.csv`,csv,'text/csv;charset=utf-8');staffMsg([],'Выгрузил(а) отчёт для бухгалтера',`Реестр оплат за ${MN[d.getMonth()].toLowerCase()} ${d.getFullYear()}`);toast('Реестр оплат сохранён')},
+  acctPdf:()=>{const d=acctMonths()[S.sheet.k??1];const ym=ymKey(d.getFullYear(),d.getMonth());const h=acctInvoicesHtml(ym);window.__lastExport={name:`tenly-rekini-${ym}.html`,text:h};const w=window.open('','_blank');if(w){w.document.open();w.document.write(h);w.document.close()}else saveFile(`tenly-rekini-${ym}.html`,h,'text/html;charset=utf-8')},
+  acctSend:()=>{const s=S.sheet;const mail=((document.getElementById('acMail')||{}).value||'').trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)){toast('Укажите e-mail бухгалтера');return}
+    const d=acctMonths()[s.k??1];const a=acctSum(ymKey(d.getFullYear(),d.getMonth()));D.acct=D.acct||{sent:[]};D.acct.mail=mail;D.acct.auto=!!(s.auto??D.acct.auto);(D.acct.sent=D.acct.sent||[]).unshift({month:`${MN[d.getMonth()]} ${d.getFullYear()}`,to:mail,at:ymd(T0),n:a.rows.length,tot:a.tot});
+    staffMsg([],'Отправил(а) отчёт бухгалтеру',`${MN[d.getMonth()]} ${d.getFullYear()}: ${a.rows.length} оплат, €${fmtE(a.tot)} → ${mail}`);S.sheet=null;toast(`Отчёт за ${MN[d.getMonth()].toLowerCase()} отправлен: ${mail}${D.acct.auto?' · дальше — автоматически 1-го числа':''}`)},
   caSign:e=>{const a=Math.abs(S.sheet.d??-1)||1;S.sheet.d=e.dataset.v==='-'?-a:a;render()},
   caStep:e=>{const s=S.sheet;const sg=(s.d??-1)<0?-1:1;const a=Math.max(0.5,Math.abs(s.d??-1)+ +e.dataset.d);s.d=sg*a;render()},
   caDo:()=>{const s=S.sheet;const pl=player(s.id);const d=s.d??-1;const note=((document.getElementById('caNote')||{}).value||'').trim();const by=whoAmI();
@@ -2358,6 +2382,22 @@ const A={
 /* invoice in Tenly's format (Latvian, prices include PVN 21%) */
 const SUPPLIER={name:'SIA TENLY',addr:'Rīgas iela ••-••, Jūrmala, LV-2015',reg:'4020•••••09',pvn:'LV4020•••••09',iban:'LV54 UNLA •••• •••• ••27',bank:'AS SEB Banka',swift:'UNLALV2X',phone:'+371 2217••••'};
 const money=n=>(Math.round(n*100)/100).toFixed(2).replace('.',',');
+/* ---------- accountant report: every paid payment of a month ---------- */
+const acctMonths=()=>[0,1,2].map(k=>new Date(T0.getFullYear(),T0.getMonth()-k,1));
+const acctRows=ym=>D.payments.filter(p=>p.paid&&!p.cancelled&&p.amount>0&&p.date.slice(0,7)===ym).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.no<b.no?-1:1);
+const acctDoc=p=>isReceipt(p)?(isTransfer(p)?'Pārskaitījums':'Kases čeks'):'Rēķins';
+function acctSum(ym){const rows=acctRows(ym);const tot=rows.reduce((a,p)=>a+p.amount,0);const nt=rows.reduce((a,p)=>a+net(p.amount),0);const by={};rows.forEach(p=>{const g=payGroup(p.method);by[g]=(by[g]||0)+p.amount});
+  return{rows,tot:Math.round(tot*100)/100,net:Math.round(nt*100)/100,vat:Math.round((tot-nt)*100)/100,by,inv:rows.filter(p=>!isReceipt(p)).length}}
+function acctCSV(ym){const q=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  const head=['Datums','Dokuments','Nr.','Klients','Personas kods','Pakalpojums','Periods','Summa bez PVN','PVN 21%','Summa ar PVN','Apmaksas veids','Pieņēma'];
+  const rows=acctRows(ym).map(p=>{const u=player(p.uid)||{};const ses=(p.sessions||[]).slice().sort();const per=p.period?`${lvDate(pYmd(p.period.from))}–${lvDate(pYmd(p.period.to))}`:ses.length?`${lvDate(pYmd(ses[0]))}–${lvDate(pYmd(ses.at(-1)))}`:lvDate(pYmd(p.date));
+    return[lvDate(pYmd(p.date)),acctDoc(p),p.no,u.name||'',u.pk||'',p.manual?'Tenisa pakalpojumi':p.title,per,money(net(p.amount)),money(p.amount-net(p.amount)),money(p.amount),p.method,p.by||(p.markedBy==='admin'?'Administrators':'Lietotne')]});
+  const s=acctSum(ym);rows.push([],['Kopā','','','','','','',money(s.net),money(s.vat),money(s.tot),'','']);
+  return '\ufeff'+[head,...rows].map(r=>r.map(q).join(';')).join('\r\n')}
+function acctInvoicesHtml(ym){const ids=acctRows(ym).filter(p=>!isReceipt(p)).map(p=>p.id);const box=document.createElement('div');
+  const parts=ids.map(id=>{box.innerHTML=SCREENS.invoice({id});const el=box.querySelector('.inv');return el?el.outerHTML:''}).filter(Boolean);
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Tenly rēķini ${ym}</title><style>body{font-family:-apple-system,Segoe UI,Arial,sans-serif;margin:0;padding:24px;color:#111}.inv{max-width:720px;margin:0 auto 24px;border:1px solid #ddd;border-radius:8px}.inv img{display:block}@media print{body{padding:0}.inv{border:0;page-break-after:always;margin:0 auto}}</style></head><body>${parts.join('')||'<p>Nav rēķinu.</p>'}<script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`}
+function saveFile(name,text,type){try{const b=new Blob([text],{type});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(e){toast('Не удалось сохранить файл')}}
 const net=g=>Math.round(g/1.21*100)/100;
 function lvWords(n){const u=['nulle','viens','divi','trīs','četri','pieci','seši','septiņi','astoņi','deviņi'];
   const teen=['desmit','vienpadsmit','divpadsmit','trīspadsmit','četrpadsmit','piecpadsmit','sešpadsmit','septiņpadsmit','astoņpadsmit','deviņpadsmit'];
